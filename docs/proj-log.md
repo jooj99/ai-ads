@@ -210,3 +210,61 @@ Next.js 16, the AI SDK and AI Elements change faster than model training data. B
 - **Local dev has its own Supabase**, running in Docker (`supabase/config.toml`, project `ai-ads`, started without Studio, the image proxy, log collectors, the email catcher or edge functions). `npm run db:env` writes its URL and keys to `.env.development.local`, which Next and the npm scripts read after `.env.local`, so they override the production values in dev only; production builds never read it. Local starts empty, with its own demo user and signups off.
 - **Why:** dev and production used to share the production database but not their workflow runs, so each failed the other's in-flight ads as "not found", and dev testing used up production's Storage egress.
 - **Outside services can't reach 127.0.0.1** (`lib/reachable.ts`): fal gets local images uploaded to fal's own storage first (`falImage`), and the agent gets the logo and chat images inline as `data:` URLs (`prepareModelMessages`). Public URLs pass through unchanged. fal, the AI Gateway and Firecrawl are still the real services and still cost money from dev.
+
+## Evals (offline, in CI)
+
+- **Vocabulary** (`evals/harness/types.ts`):
+  - A **task** is one test case: a subject to run, a fixed input, a recording, a trial count, and its graders.
+  - A **trial** is one run of the task. Each trial has its own transcript: web reads, model calls with tokens and time, and the app's warnings.
+  - A **grader** scores one aspect of a trial and returns pass, fail, pending or error, with a reason.
+- **Offline means the web is frozen and the model is live.** `evals/harness/net.ts` intercepts the three ways research reaches the web while a trial runs:
+  - `fetch` (every `publicFetch` hop);
+  - DNS (so `publicFetch`'s public-address check passes without a lookup);
+  - the Firecrawl SDK's `scrape` and `map`, which use axios, not fetch.
+
+  The modes (`--net` or `EVAL_NET`):
+  - `replay` (the default, and what CI uses) answers from `evals/recordings/<site>.json.gz`.
+  - `record` goes live and saves the responses.
+  - `live` goes live without saving.
+
+  Model calls to the AI Gateway always go live, because they're what's under test. A trial that reads something not in the recording errors with "re-record" rather than going live. That happens when code starts fetching new pages, or the picker chooses a page it never chose while recording; record with several trials to cover the picker's variety.
+- **Subjects** (`evals/subjects/research.ts`) call the app's own research functions in the order the research steps use them, without the database. Each task's input pins what's upstream of the decision under test. For example, the link picker gets the offering as given, so a picker trial measures only the picker.
+  - `research.page`: the homepage read, with no model call, so 1 trial.
+  - `research.offering`: goods or services, one Haiku call.
+  - `research.links`: the link picker, one Haiku call.
+  - `research.catalog`: the Shopify catalog, or the picker plus Firecrawl page reads.
+- **Graders** (`evals/harness/graders.ts`):
+  - `code` checks facts.
+  - `model` judges against a rubric in `evals/rubrics/`, with `EVAL_JUDGE_MODEL` (default Opus, deliberately not a model the subjects use) scoring 1–5. It passes at 4 or above. Its verdict's `reasoning` field has no description on purpose: describing it as where to "work through the rubric" got every verdict refused (content-filter, empty reply), on Opus and Sonnet alike.
+  - `human` reads your label for that exact outcome from `evals/labels/`, keyed by a hash of the outcome. Until you label it, it's "pending", which never fails a trial. Label the latest run with `npm run eval:label`; committed labels apply to any later trial with the same outcome.
+  - A trial passes when every required grader passes. Optional graders (the judges for now, until they've been checked against human labels) only report.
+- **Scoring and CI** (`evals/harness/report.ts`, `.github/workflows/evals.yml`):
+  - Each task reports its pass rate, pass@k (some trial passed), pass^k (every trial passed), a per-grader pass rate, and the change against `evals/baseline.json` (written by `--update-baseline`).
+  - **Regression** tasks fail CI when their pass rate drops below `minPassRate` (default 1; 0.8 or 0.66 for the model-backed ones, to allow for one unlucky trial). **Capability** tasks are hard cases being worked toward and only report.
+  - The workflow runs on PRs that touch `lib/research`, `lib/agent`, `lib/ads`, `lib/ai-*`, `evals` or the package files, and can also be started by hand (an optional task prefix and trial count).
+  - It needs the `AI_GATEWAY_API_KEY` repository secret, and doesn't run for fork PRs, which get no secrets.
+  - It writes the report to the job summary and to one PR comment, updated on each run, and uploads `evals/runs/` (transcripts and outcomes) as an artifact.
+- **Commands:**
+  - `npm run eval` (all tasks, replay);
+  - `-- --task research/links` (tasks whose id starts with this);
+  - `-- --trials 1`;
+  - `-- --net record` (needs `FIRECRAWL_API_KEY` and an AI Gateway login; one trial at a time, for Firecrawl's rate limit);
+  - `-- --update-baseline`;
+  - `-- --ci`.
+
+  `EVAL_VERBOSE=1` prints the app's warnings.
+- **Results viewer** (`evals/harness/viewer.ts`, page in `evals/harness/viewer.html`): every run ends by rebuilding `evals/runs/index.html`, one self-contained page with the last 50 runs embedded (`npm run eval:view` rebuilds it alone). It shows each run's tasks, pass rates against their minimum, and grader chips (dashed = optional). A task's page has its pass rate across runs and each trial's grades, outcome (a product grid for catalogs, a JSON tree otherwise) and transcript. Each run also writes `meta.json` (network mode, commit, judge model, `--task`/`--trials`, task descriptions) for the viewer; older runs show without it. Scraped text is only ever inserted as text, and only http(s) links are kept. The CI artifact includes the page. The Browser pane won't open the file directly, so `.claude/launch.json` has an `eval-viewer` static server on port 4310. The runner is `tsx` with `evals/tsconfig.json`, which maps `server-only` to an empty stub, since nothing outside Next sets the `react-server` condition.
+- **Ad logos** (`evals/subjects/ads.ts`, `evals/graders/ads.ts`, `evals/tasks/ads/logo.task.ts`): does a fresh draft carry the brand's real logo, sitting on the ad like printed artwork?
+  - `ads.draft` makes an ad's first image the app's way, minus the database and Storage: `buildAdBrief`, `logoPng` (the logo preparation `logoImage` uses, split out for this), a swatch per color, Nano Banana Pro on fal. Not covered: product notes and the check-and-repair rounds, so it measures the generator before `verifyAd` catches anything.
+  - **The image model is frozen like the web.** `--net record` draws drafts and saves them as `evals/recordings/ads/draft-<hash>-<trial>.webp`, keyed by a hash of everything the model gets; replay (CI) reuses them, so only the judge runs live. A changed brief or logo has no draft and errors the trial: re-record with `npm run eval -- --task ads/ --net record` (needs `FALAI_KEY`; each draft is a paid fal image). fal traffic is never written into a site recording; the logo fetch is (into that site's recording).
+  - **The logo judge** (rubric `evals/rubrics/ad-logo.md`, `EVAL_JUDGE_MODEL`) makes two calls per trial: it boxes the ad's logo, then grades a close-up cut from the full-size draft beside the real logo and the whole ad. At the size a whole ad reaches the model, a small logo is too few pixels to compare letterforms. It scores two things 1–5: **correct** (same mark, letters, colors and proportions) and **blends** (no box, patch or halo behind it, clean edges, readable contrast, sensible size and place). `logo-correct` and `logo-blends` each pass at 4. The close-up is attached to the trial.
+  - `logo-looks-right` is your label for the same question, to check the judge against.
+  - The tasks are **capability** tasks: they report how often drafts get the logo right and never block CI. The cases: a small dark wordmark supplied on transparency, in a photo scene and on a flat brand color, and a software logo on a type-only ad.
+- **Trial images** (`evals/harness/attachments.ts`): subjects and graders call `attach()` to keep a file for people to look at. It's saved in `evals/runs/<run>/attachments/`, listed on the trial, shown by the viewer and carried in CI's artifact.
+- **Not covered yet:**
+  - the agent's decisions (would need fake tools and seeded state);
+  - ideas;
+  - ads beyond the logo (products, copy), and the check-and-repair rounds;
+  - the ad check (`verifyAd`) measured against labeled ads.
+
+  Each fits as a new subject plus tasks.

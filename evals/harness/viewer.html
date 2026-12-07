@@ -1,0 +1,629 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Evals</title>
+<style>
+  :root {
+    --ink: #212121; --muted: #6b6b6b; --faint: #9b9b9b;
+    --bg: #f4f4f4; --surface: #fff; --border: #e3e3e3; --soft: #f7f7f7;
+    --pass: #17663f; --pass-bg: #e4f3ea; --pass-bar: #2f9e62;
+    --fail: #b42318; --fail-bg: #fdeceb;
+    --warn: #8a5a00; --warn-bg: #fcf1d4; --warn-bar: #d9a21b;
+    --pend: #555; --pend-bg: #ececec;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    font: 14px/1.45 "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: var(--ink); background: var(--bg);
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: inherit; }
+  button { font: inherit; color: inherit; }
+  .mono { font-family: var(--mono); font-size: 12.5px; }
+  .muted { color: var(--muted); }
+
+  .app { display: grid; grid-template-columns: 264px minmax(0, 1fr); min-height: 100vh; }
+  .rail {
+    position: sticky; top: 0; height: 100vh; overflow: auto;
+    background: var(--surface); border-right: 1px solid var(--border); padding: 18px 10px 24px;
+  }
+  .rail h1 { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; margin: 0 10px 2px; }
+  .rail .hint { font-size: 12px; color: var(--muted); margin: 0 10px 14px; }
+  .run-link {
+    display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-radius: 12px;
+    text-decoration: none; margin-bottom: 2px;
+  }
+  .run-link:hover { background: var(--bg); }
+  .run-link.active { background: var(--ink); color: #fff; }
+  .run-link .when { font-weight: 550; font-variant-numeric: tabular-nums; }
+  .run-link .sub { font-size: 12px; color: var(--muted); }
+  .run-link.active .sub { color: #c9c9c9; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; flex: none; background: var(--pass-bar); }
+  .dot.bad { background: var(--fail); }
+
+  main { padding: 28px 36px 72px; max-width: 1280px; }
+  .crumbs { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  .crumbs a { text-decoration: none; }
+  .crumbs a:hover { text-decoration: underline; }
+  h2 { font-size: 22px; font-weight: 650; letter-spacing: -0.015em; margin: 0 0 8px; }
+  h2.mono { font-size: 20px; font-weight: 600; }
+  h3 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 28px 0 10px; }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 18px; }
+  .desc-line { max-width: 820px; margin: 0 0 14px; }
+
+  .chip {
+    display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+    padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 500;
+    background: var(--surface); border: 1px solid var(--border);
+  }
+  .chip.pass { background: var(--pass-bg); color: var(--pass); border-color: transparent; }
+  .chip.fail, .chip.error, .chip.missing { background: var(--fail-bg); color: var(--fail); border-color: transparent; }
+  .chip.partial, .chip.warn { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
+  .chip.pending { background: var(--pend-bg); color: var(--pend); border-color: transparent; }
+  .chip.optional { border: 1px dashed currentColor; }
+  .chip .k { opacity: 0.65; font-family: var(--mono); font-size: 11px; }
+
+  .banner {
+    display: flex; gap: 10px; align-items: center; padding: 12px 16px; border-radius: 14px; margin-bottom: 16px;
+    background: var(--pass-bg); color: var(--pass); font-weight: 550;
+  }
+  .banner.bad { background: var(--fail-bg); color: var(--fail); }
+
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 18px; }
+  .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; }
+  .tile .label { font-size: 12px; color: var(--muted); }
+  .tile .value { font-size: 22px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .tile .sub { font-size: 12px; color: var(--muted); }
+
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow-x: auto; }
+  .panel > table { min-width: 760px; }
+  .task-cell { display: grid; gap: 4px; justify-items: start; }
+  table { width: 100%; border-collapse: collapse; }
+  th {
+    text-align: left; font-size: 12px; font-weight: 550; color: var(--muted);
+    padding: 9px 12px; border-bottom: 1px solid var(--border); background: var(--soft); white-space: nowrap;
+  }
+  td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  tr.row { cursor: pointer; }
+  tr.row:hover td { background: var(--soft); }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .task-id { font-family: var(--mono); font-size: 12.5px; font-weight: 550; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+
+  .rate { display: flex; align-items: center; gap: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .bar { position: relative; width: 72px; height: 6px; border-radius: 999px; background: var(--pend-bg); }
+  .bar .fill { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--pass-bar); }
+  .bar .fill.partial { background: var(--warn-bar); }
+  .bar .fill.bad { background: var(--fail); }
+  .bar .min { position: absolute; top: -3px; width: 2px; height: 12px; background: var(--ink); border-radius: 1px; }
+
+  .history { display: flex; align-items: flex-end; gap: 4px; height: 56px; padding: 10px 12px; }
+  .history a { display: flex; align-items: flex-end; width: 14px; height: 100%; border-radius: 4px; text-decoration: none; }
+  .history a:hover { background: var(--soft); }
+  .history .col { width: 100%; min-height: 3px; border-radius: 3px; background: var(--pass-bar); }
+  .history .col.partial { background: var(--warn-bar); }
+  .history .col.bad { background: var(--fail); }
+  .history a.current { outline: 2px solid var(--ink); outline-offset: 1px; }
+
+  details.trial { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; margin-bottom: 10px; }
+  details.trial > summary {
+    list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px 16px;
+  }
+  details.trial > summary::-webkit-details-marker { display: none; }
+  details.trial > summary::before { content: "▸"; color: var(--faint); width: 10px; }
+  details.trial[open] > summary::before { content: "▾"; }
+  details.trial[open] > summary { border-bottom: 1px solid var(--border); }
+  .trial-title { font-weight: 600; }
+  .trial-body { padding: 4px 16px 16px; }
+  .trial-body h4 { font-size: 12px; font-weight: 600; color: var(--muted); margin: 16px 0 8px; text-transform: uppercase; letter-spacing: 0.04em; }
+  .error-box { background: var(--fail-bg); color: var(--fail); border-radius: 10px; padding: 10px 12px; margin-top: 12px; white-space: pre-wrap; font-family: var(--mono); font-size: 12.5px; }
+  .why { white-space: pre-wrap; word-break: break-word; }
+  .inner { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  .inner td, .inner th { padding: 7px 10px; }
+  .clip { max-width: 560px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .json { font-family: var(--mono); font-size: 12.5px; line-height: 1.6; }
+  .json details > summary { cursor: pointer; list-style: none; }
+  .json details > summary::-webkit-details-marker { display: none; }
+  .json details > summary::before { content: "▸ "; color: var(--faint); }
+  .json details[open] > summary::before { content: "▾ "; }
+  .json .kids { padding-left: 18px; border-left: 1px solid var(--border); margin-left: 4px; }
+  .json .key { color: var(--muted); }
+  .json .str { color: #0b5e3f; white-space: pre-wrap; word-break: break-word; }
+  .json .num { color: #1d4ed8; }
+  .json .lit { color: #7c3aed; }
+  .json .type { color: var(--faint); }
+  .json .peek { color: var(--faint); margin-left: 6px; }
+  .json img.thumb { height: 28px; width: 28px; object-fit: cover; border-radius: 6px; vertical-align: middle; margin-right: 6px; border: 1px solid var(--border); }
+  .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--border); vertical-align: -1px; margin-right: 5px; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 10px; }
+  .card { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--surface); display: flex; flex-direction: column; }
+  .card img, .card .noimg { width: 100%; aspect-ratio: 1; object-fit: cover; background: var(--soft); display: block; }
+  .card .noimg { display: grid; place-items: center; color: var(--faint); font-size: 12px; }
+  .card .body { padding: 8px 10px 10px; display: grid; gap: 3px; font-size: 12.5px; }
+  .card .title { font-weight: 600; text-decoration: none; }
+  .card .title:hover { text-decoration: underline; }
+  .card .d { color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .more {
+    grid-column: 1 / -1; justify-self: start; margin-top: 6px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 4px 12px; font-size: 12px;
+  }
+  .more:hover { background: var(--soft); }
+  .shots { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
+  .shots figure { margin: 0; display: grid; gap: 6px; }
+  .shots a { display: block; }
+  .shots img {
+    display: block; max-height: 360px; max-width: min(300px, 100%); object-fit: contain; border-radius: 10px; border: 1px solid var(--border);
+    background: repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0 / 16px 16px;
+  }
+  .shots figcaption { font-size: 12px; color: var(--muted); max-width: 300px; }
+  .empty { padding: 48px; text-align: center; color: var(--muted); }
+  footer { margin-top: 40px; font-size: 12px; color: var(--faint); }
+
+  @media (max-width: 820px) {
+    .app { grid-template-columns: 1fr; }
+    .rail { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+    main { padding: 20px 16px 48px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="rail">
+    <h1>Evals</h1>
+    <div class="hint">Runs in evals/runs, newest first</div>
+    <div id="runs"></div>
+  </nav>
+  <main id="main"></main>
+</div>
+<script>window.EVAL_DATA = /*__EVAL_DATA__*/null;</script>
+<script>
+"use strict";
+const DATA = window.EVAL_DATA || { runs: [], generatedAt: null };
+const RUNS = DATA.runs; // newest first
+
+// ---------- helpers ----------
+
+/** Builds an element. Children are appended as text nodes, never parsed as HTML. */
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : String(v));
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid == null || kid === false) continue;
+    el.append(kid instanceof Node ? kid : String(kid));
+  }
+  return el;
+}
+const safeUrl = (u) => (typeof u === "string" && /^https?:\/\//i.test(u) ? u : null);
+const isImage = (u) => /\.(png|jpe?g|webp|gif|avif)(\?|#|$)/i.test(u);
+const pct = (n) => `${Math.round(n * 100)}%`;
+const secs = (ms) => `${(ms / 1000).toFixed(1)}s`;
+const runDate = (id) => new Date(id.replace(/T(\d\d)-(\d\d)-(\d\d)-(\d+)Z$/, "T$1:$2:$3.$4Z"));
+const fmtDate = (d) =>
+  isNaN(d) ? "" : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+function ago(d) {
+  const s = (Date.now() - d) / 1000;
+  if (!isFinite(s) || s < 0) return "";
+  if (s < 90) return "just now";
+  if (s < 5400) return `${Math.round(s / 60)} min ago`;
+  if (s < 129600) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} days ago`;
+}
+const rateClass = (r) => (r === 1 ? "pass" : r === 0 ? "fail" : "partial");
+
+function href(params) {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v != null) q.set(k, v);
+  return `#${q}`;
+}
+function route() {
+  const q = new URLSearchParams(location.hash.slice(1));
+  return { run: q.get("run"), task: q.get("task"), trial: q.get("trial") ? Number(q.get("trial")) : null };
+}
+
+function runStats(run) {
+  const r = run.results;
+  return {
+    trials: r.length,
+    passed: r.filter((x) => x.status === "pass").length,
+    errored: r.filter((x) => x.status === "error").length,
+    calls: r.reduce((n, x) => n + x.transcript.filter((e) => e.type === "model").length, 0),
+    tokens: r.reduce(
+      (n, x) => n + x.transcript.reduce((m, e) => m + (e.type === "model" ? (e.inputTokens || 0) + (e.outputTokens || 0) : 0), 0),
+      0,
+    ),
+    pending: run.summaries.reduce((n, s) => n + Object.values(s.graders).reduce((m, g) => m + g.pending, 0), 0),
+    blocking: run.summaries.filter((s) => s.blocking),
+  };
+}
+
+/** Whether a grader is required, from any trial that ran it (summaries don't record it). */
+function graderRequired(run, task, id) {
+  for (const r of run.results) if (r.task === task && r.grades[id]) return r.grades[id].required;
+  return true;
+}
+
+function description(run, task) {
+  if (run.meta.descriptions && run.meta.descriptions[task]) return run.meta.descriptions[task];
+  for (const other of RUNS) if (other.meta.descriptions && other.meta.descriptions[task]) return other.meta.descriptions[task];
+  return null;
+}
+
+function rateBar(rate, min, blocking) {
+  const fill = h("div", { class: `fill ${blocking ? "bad" : rate < 1 ? "partial" : ""}`, style: `width:${Math.round(rate * 100)}%` });
+  return h("div", { class: "bar" }, fill, min != null && min > 0 && min < 1 ? h("div", { class: "min", style: `left:calc(${min * 100}% - 1px)`, title: `minimum ${pct(min)}` }) : null);
+}
+
+function graderChip(run, s, id, g) {
+  const required = graderRequired(run, s.task, id);
+  const title = `${g.kind} grader, ${required ? "required" : "optional (reports only)"}`;
+  const cls = `chip ${g.passRate === null ? "pending" : rateClass(g.passRate)} ${required ? "" : "optional"}`;
+  const label = g.passRate === null ? "awaiting label" : pct(g.passRate);
+  return h("span", { class: cls, title }, h("span", { class: "k" }, g.kind), id, h("span", { class: "muted" }, label),
+    g.pending && g.passRate !== null ? h("span", { class: "muted" }, `· ${g.pending} awaiting`) : null);
+}
+
+// ---------- rail ----------
+
+function renderRail(current) {
+  const box = document.getElementById("runs");
+  box.replaceChildren(
+    ...RUNS.map((run) => {
+      const st = runStats(run);
+      const d = runDate(run.id);
+      return h("a", { class: `run-link ${run.id === current ? "active" : ""}`, href: href({ run: run.id }) },
+        h("span", { class: `dot ${st.blocking.length ? "bad" : ""}`, title: st.blocking.length ? "regression below minimum" : "all regressions at minimum" }),
+        h("span", {},
+          h("div", { class: "when" }, fmtDate(d)),
+          h("div", { class: "sub" }, `${run.summaries.length} task${run.summaries.length === 1 ? "" : "s"} · ${st.passed}/${st.trials} trials · ${run.meta.mode || "?"}`),
+          run.meta.taskFilter ? h("div", { class: "sub mono" }, run.meta.taskFilter) : null,
+        ),
+      );
+    }),
+  );
+}
+
+// ---------- run page ----------
+
+function runMeta(run) {
+  const m = run.meta;
+  return h("div", { class: "meta" },
+    h("span", { class: "chip", title: "network mode" }, h("span", { class: "k" }, "web"), m.mode || "unknown"),
+    m.commit ? h("span", { class: "chip mono", title: "git commit" }, h("span", { class: "k" }, "commit"), m.commit, m.dirty ? "+ local changes" : null) : null,
+    m.judgeModel ? h("span", { class: "chip", title: "model grader" }, h("span", { class: "k" }, "judge"), m.judgeModel) : null,
+    m.taskFilter ? h("span", { class: "chip mono" }, h("span", { class: "k" }, "--task"), m.taskFilter) : null,
+    m.trialsOverride ? h("span", { class: "chip" }, h("span", { class: "k" }, "--trials"), m.trialsOverride) : null,
+    h("span", { class: "muted mono" }, run.id),
+  );
+}
+
+function tile(label, value, sub) {
+  return h("div", { class: "tile" }, h("div", { class: "label" }, label), h("div", { class: "value" }, value), sub ? h("div", { class: "sub" }, sub) : null);
+}
+
+function runView(run) {
+  const st = runStats(run);
+  const d = runDate(run.id);
+  const regressions = run.summaries.filter((s) => s.kind === "regression");
+  const banner = st.blocking.length
+    ? h("div", { class: "banner bad" }, `${st.blocking.length} regression task${st.blocking.length === 1 ? "" : "s"} below minimum: `,
+        h("span", { class: "mono" }, st.blocking.map((s) => s.task).join(", ")))
+    : h("div", { class: "banner" }, "All regression tasks at or above their minimum.");
+
+  const rows = run.summaries.map((s) => {
+    const delta = s.baseline === undefined || s.baseline === null
+      ? h("span", { class: "muted" }, "new")
+      : (() => {
+          const n = Math.round((s.passRate - s.baseline) * 100);
+          return h("span", { class: n < 0 ? "chip fail" : n > 0 ? "chip pass" : "muted" }, n === 0 ? "=" : `${n > 0 ? "+" : ""}${n} pts`);
+        })();
+    return h("tr", { class: "row", onclick: () => (location.hash = href({ run: run.id, task: s.task })) },
+      h("td", {}, h("div", { class: "task-cell" },
+        h("a", { class: "task-id", href: href({ run: run.id, task: s.task }), onclick: (e) => e.stopPropagation() }, s.task),
+        h("span", { class: `chip ${s.kind === "capability" ? "pending" : ""}`, title: s.kind === "capability" ? "hard case; reports only" : `fails CI below ${pct(s.minPassRate)}` }, s.kind))),
+      h("td", { class: "num" }, h("div", { class: "rate" }, rateBar(s.passRate, s.kind === "regression" ? s.minPassRate : null, s.blocking),
+        `${s.passed}/${s.trials}`, s.errored ? h("span", { class: "chip error" }, `${s.errored} errored`) : null)),
+      h("td", { class: "num" }, s.passAtK ? "yes" : h("span", { class: "chip fail" }, "no"), h("span", { class: "muted" }, " / "),
+        s.passAllK ? "yes" : h("span", { class: "chip partial" }, "no")),
+      h("td", { class: "num" }, delta),
+      h("td", {}, h("div", { class: "chips" }, Object.entries(s.graders).map(([id, g]) => graderChip(run, s, id, g)))),
+      h("td", { class: "num" }, secs(s.avgMs)),
+    );
+  });
+
+  return [
+    h("div", { class: "crumbs" }, ago(d) || "Run"),
+    h("h2", {}, fmtDate(d)),
+    runMeta(run),
+    banner,
+    h("div", { class: "tiles" },
+      tile("Regression tasks at minimum", `${regressions.length - st.blocking.length}/${regressions.length}`,
+        run.summaries.length > regressions.length ? `+ ${run.summaries.length - regressions.length} capability` : null),
+      tile("Trials passed", `${st.passed}/${st.trials}`, st.errored ? `${st.errored} errored` : null),
+      tile("Model calls", st.calls, `${st.tokens ? `${st.tokens.toLocaleString()} tokens · ` : ""}subjects only, not the judge`),
+      tile("Awaiting your label", st.pending, st.pending ? "npm run eval:label" : null),
+    ),
+    h("div", { class: "panel" },
+      h("table", {},
+        h("thead", {}, h("tr", {}, [["Task"], ["Pass"], ["pass@k / ^k", "some trial passed / every trial passed"], ["vs baseline"], ["Graders"], ["Avg time"]].map(([t, title]) => h("th", { title }, t)))),
+        h("tbody", {}, rows),
+      ),
+    ),
+  ];
+}
+
+// ---------- task page ----------
+
+function historyStrip(run, task) {
+  const points = RUNS.slice().reverse()
+    .map((r) => ({ r, s: r.summaries.find((x) => x.task === task) }))
+    .filter((p) => p.s);
+  return h("div", { class: "panel" },
+    h("div", { class: "history" },
+      points.map(({ r, s }) =>
+        h("a", { href: href({ run: r.id, task }), class: r.id === run.id ? "current" : "", title: `${fmtDate(runDate(r.id))}: ${s.passed}/${s.trials} passed` },
+          h("div", { class: `col ${s.blocking ? "bad" : s.passRate < 1 ? "partial" : ""}`, style: `height:${Math.max(6, s.passRate * 100)}%` })),
+      ),
+      h("span", { class: "muted", style: "margin-left:8px;align-self:center;font-size:12px" }, `pass rate across ${points.length} run${points.length === 1 ? "" : "s"}`),
+    ),
+  );
+}
+
+function taskView(run, taskId, focus) {
+  const s = run.summaries.find((x) => x.task === taskId);
+  if (!s) return [h("div", { class: "empty" }, `This run didn't include ${taskId}.`)];
+  const trials = run.results.filter((r) => r.task === taskId).sort((a, b) => a.trial - b.trial);
+  const desc = description(run, taskId);
+  const graderOrder = Object.keys(s.graders);
+  const anyOpen = trials.some((r) => r.status !== "pass" || Object.values(r.grades).some((g) => g.status !== "pass"));
+
+  return [
+    h("div", { class: "crumbs" }, h("a", { href: href({ run: run.id }) }, `← Run ${fmtDate(runDate(run.id))}`)),
+    h("h2", { class: "mono" }, taskId),
+    desc ? h("p", { class: "desc-line" }, desc) : null,
+    h("div", { class: "meta" },
+      h("span", { class: `chip ${s.blocking ? "fail" : s.passRate === 1 ? "pass" : "partial"}` }, `${s.passed}/${s.trials} passed`),
+      h("span", { class: "chip" }, s.kind),
+      s.kind === "regression" ? h("span", { class: "chip" }, h("span", { class: "k" }, "min"), pct(s.minPassRate)) : null,
+      h("span", { class: "chip" }, h("span", { class: "k" }, "pass@k"), s.passAtK ? "yes" : "no"),
+      h("span", { class: "chip" }, h("span", { class: "k" }, "pass^k"), s.passAllK ? "yes" : "no"),
+      h("span", { class: "chip" }, h("span", { class: "k" }, "avg"), secs(s.avgMs)),
+      h("span", { class: "chip" }, h("span", { class: "k" }, "model calls"), s.modelCalls),
+      s.baseline != null ? h("span", { class: "chip" }, h("span", { class: "k" }, "baseline"), pct(s.baseline)) : null,
+    ),
+    h("h3", {}, "History"),
+    historyStrip(run, taskId),
+    h("h3", {}, "Graders"),
+    h("div", { class: "chips" }, Object.entries(s.graders).map(([id, g]) => graderChip(run, s, id, g))),
+    h("h3", {}, `Trials (${trials.length})`),
+    trials.map((r) => {
+      const open = focus != null ? r.trial === focus : anyOpen ? r.status !== "pass" || Object.values(r.grades).some((g) => g.status !== "pass") : r.trial === 1;
+      return trialCard(r, graderOrder, open);
+    }),
+  ];
+}
+
+function trialCard(r, graderOrder, open) {
+  const calls = r.transcript.filter((e) => e.type === "model");
+  const tokens = calls.reduce((n, e) => n + (e.inputTokens || 0) + (e.outputTokens || 0), 0);
+  const logs = r.transcript.filter((e) => e.type === "log").length;
+  const missing = r.transcript.filter((e) => e.type === "net" && e.source === "missing").length;
+  const odd = Object.entries(r.grades).filter(([, g]) => g.status !== "pass");
+
+  const card = h("details", { class: "trial", id: `trial-${r.trial}` },
+    h("summary", {},
+      h("span", { class: "trial-title" }, `Trial ${r.trial}`),
+      h("span", { class: `chip ${r.status}` }, r.status),
+      h("span", { class: "muted" }, secs(r.ms)),
+      calls.length ? h("span", { class: "muted" }, `${calls.length} model call${calls.length === 1 ? "" : "s"}${tokens ? ` · ${tokens.toLocaleString()} tokens` : ""}`) : null,
+      logs ? h("span", { class: "chip warn" }, `${logs} warning${logs === 1 ? "" : "s"}`) : null,
+      missing ? h("span", { class: "chip missing" }, `${missing} not in recording`) : null,
+      odd.map(([id, g]) => h("span", { class: `chip ${g.status} ${g.required ? "" : "optional"}` }, id)),
+      h("span", { class: "muted mono", style: "margin-left:auto", title: "outcome hash (human labels are stored under it)" }, r.outcomeHash),
+    ),
+  );
+  let built = false;
+  const build = () => {
+    if (built) return;
+    built = true;
+    card.append(trialBody(r, graderOrder));
+  };
+  card.addEventListener("toggle", () => card.open && build());
+  if (open) {
+    card.open = true;
+    build();
+  }
+  return card;
+}
+
+function trialBody(r, graderOrder) {
+  const ids = [...graderOrder.filter((id) => r.grades[id]), ...Object.keys(r.grades).filter((id) => !graderOrder.includes(id))];
+  return h("div", { class: "trial-body" },
+    r.error ? h("div", { class: "error-box" }, r.error) : null,
+    r.attachments && r.attachments.length
+      ? [h("h4", {}, "Images"),
+         h("div", { class: "shots" }, r.attachments.map((a) => {
+           // Paths are relative to evals/runs, where this page lives; never let one climb out or become a URL.
+           const src = /^[\w.-]+\/attachments\/[\w.-]+$/.test(a.path) ? a.path : null;
+           return src ? h("figure", {}, h("a", { href: src, target: "_blank", rel: "noopener" }, h("img", { src, alt: a.label, loading: "lazy" })), h("figcaption", {}, a.label)) : null;
+         }))]
+      : null,
+    ids.length
+      ? [h("h4", {}, "Grades"),
+         h("div", { class: "inner" }, h("table", {},
+           h("thead", {}, h("tr", {}, ["", "Grader", "Kind", "", "Why"].map((t) => h("th", {}, t)))),
+           h("tbody", {}, ids.map((id) => {
+             const g = r.grades[id];
+             return h("tr", {},
+               h("td", {}, h("span", { class: `chip ${g.status}` }, g.status)),
+               h("td", { class: "mono", style: "white-space:nowrap" }, id),
+               h("td", { class: "muted" }, g.kind),
+               h("td", { class: "muted" }, g.required ? "required" : "optional"),
+               h("td", { class: "why" }, g.why || ""),
+             );
+           })),
+         ))]
+      : null,
+    h("h4", {}, "Outcome"),
+    outcomeView(r.outcome),
+    h("h4", {}, `Transcript (${r.transcript.length})`),
+    transcriptView(r.transcript),
+  );
+}
+
+// ---------- outcome ----------
+
+function outcomeView(outcome) {
+  // A catalog gets a product grid; everything else is a JSON tree.
+  if (outcome && Array.isArray(outcome.items) && outcome.items.length && typeof outcome.items[0] === "object" && "title" in outcome.items[0]) {
+    const { items, ...rest } = outcome;
+    return h("div", {},
+      h("div", { class: "json", style: "margin-bottom:12px" }, Object.entries(rest).map(([k, v]) => jsonNode(v, k, 1))),
+      catalogGrid(items),
+    );
+  }
+  return h("div", { class: "json" }, jsonNode(outcome, null, 0));
+}
+
+function catalogGrid(items) {
+  const grid = h("div", { class: "grid" });
+  const draw = (n) =>
+    grid.replaceChildren(
+      ...items.slice(0, n).map((i) => {
+        const img = safeUrl(i.images && i.images[0]);
+        return h("div", { class: "card" },
+          img ? h("img", { src: img, loading: "lazy", alt: "" }) : h("div", { class: "noimg" }, "no photo"),
+          h("div", { class: "body" },
+            h("a", { class: "title", href: safeUrl(i.url), target: "_blank", rel: "noopener noreferrer" }, i.title || "(untitled)"),
+            i.productType ? h("div", { class: "muted" }, i.productType) : null,
+            i.description ? h("div", { class: "d" }, i.description) : null,
+            h("div", { class: "muted" }, `${(i.images || []).length} photo${(i.images || []).length === 1 ? "" : "s"}`),
+          ),
+        );
+      }),
+      ...(items.length > n ? [h("button", { class: "more", onclick: () => draw(items.length) }, `Show all ${items.length} items`)] : []),
+    );
+  draw(24);
+  return h("div", {}, h("div", { class: "muted", style: "margin-bottom:8px" }, `${items.length} item${items.length === 1 ? "" : "s"}`), grid);
+}
+
+function jsonValue(v) {
+  if (typeof v === "string") {
+    const url = safeUrl(v);
+    if (url) return h("span", {}, isImage(url) ? h("img", { class: "thumb", src: url, loading: "lazy", alt: "" }) : null,
+      h("a", { class: "str", href: url, target: "_blank", rel: "noopener noreferrer" }, v));
+    if (/^#[0-9a-f]{3,8}$/i.test(v)) return h("span", { class: "str" }, h("span", { class: "swatch", style: `background:${v}` }), v);
+    return h("span", { class: "str" }, JSON.stringify(v));
+  }
+  if (typeof v === "number") return h("span", { class: "num" }, String(v));
+  return h("span", { class: "lit" }, String(v));
+}
+
+function peek(value) {
+  if (Array.isArray(value)) {
+    const prims = value.filter((x) => x === null || typeof x !== "object");
+    return prims.length === value.length && value.length ? value.slice(0, 4).map((x) => (typeof x === "string" ? x : String(x))).join(", ") + (value.length > 4 ? ", …" : "") : "";
+  }
+  for (const k of ["title", "name", "text", "url", "id"]) if (typeof value[k] === "string") return value[k];
+  return "";
+}
+
+function jsonNode(value, key, depth) {
+  const keyEl = key != null ? h("span", { class: "key" }, `${key}: `) : null;
+  if (value === null || typeof value !== "object") return h("div", {}, keyEl, jsonValue(value));
+  const isArr = Array.isArray(value);
+  const entries = isArr ? value.map((v, i) => [i, v]) : Object.entries(value);
+  if (!entries.length) return h("div", {}, keyEl, h("span", { class: "type" }, isArr ? "[]" : "{}"));
+  const p = peek(value);
+  const node = h("details", {},
+    h("summary", {}, keyEl, h("span", { class: "type" }, isArr ? `[${entries.length}]` : `{${entries.length}}`),
+      p ? h("span", { class: "peek" }, p.length > 90 ? `${p.slice(0, 90)}…` : p) : null),
+  );
+  let built = false;
+  const build = () => {
+    if (built) return;
+    built = true;
+    const kids = h("div", { class: "kids" });
+    const draw = (n) => kids.replaceChildren(
+      ...entries.slice(0, n).map(([k, v]) => jsonNode(v, k, depth + 1)),
+      ...(entries.length > n ? [h("button", { class: "more", onclick: () => draw(entries.length) }, `Show all ${entries.length}`)] : []),
+    );
+    draw(100);
+    node.append(kids);
+  };
+  node.addEventListener("toggle", () => node.open && build());
+  if (depth < 2 && entries.length <= 40) {
+    node.open = true;
+    build();
+  }
+  return node;
+}
+
+// ---------- transcript ----------
+
+function transcriptView(transcript) {
+  if (!transcript.length) return h("div", { class: "muted" }, "Nothing recorded.");
+  return h("div", { class: "inner" }, h("table", {},
+    h("thead", {}, h("tr", {}, ["#", "Type", "Detail", "Result", "Time", "Tokens in/out"].map((t) => h("th", {}, t)))),
+    h("tbody", {}, transcript.map((e, i) => {
+      if (e.type === "net")
+        return h("tr", {},
+          h("td", { class: "muted num" }, i + 1), h("td", {}, "web"),
+          h("td", {}, h("div", { class: "clip mono", title: e.key }, e.key)),
+          h("td", {}, h("span", { class: `chip ${e.source === "missing" ? "missing" : ""}` }, e.source), e.status ? h("span", { class: "muted" }, ` ${e.status}`) : null),
+          h("td", {}), h("td", {}));
+      if (e.type === "model")
+        return h("tr", {},
+          h("td", { class: "muted num" }, i + 1), h("td", {}, "model"),
+          h("td", { class: "mono" }, e.model),
+          h("td", {}, h("span", { class: `chip ${e.status >= 400 ? "fail" : ""}` }, e.status)),
+          h("td", { class: "num" }, secs(e.ms)),
+          h("td", { class: "num" }, e.inputTokens != null ? `${e.inputTokens.toLocaleString()} / ${(e.outputTokens || 0).toLocaleString()}` : ""));
+      return h("tr", {},
+        h("td", { class: "muted num" }, i + 1), h("td", {}, "log"),
+        h("td", { class: "why", colspan: 4 }, h("span", { class: `chip ${e.level === "error" ? "fail" : "warn"}` }, e.level), " ", e.message));
+    })),
+  ));
+}
+
+// ---------- routing ----------
+
+let lastView = "";
+function render() {
+  const r = route();
+  const run = RUNS.find((x) => x.id === r.run) || RUNS[0];
+  const main = document.getElementById("main");
+  if (!run) {
+    document.getElementById("runs").replaceChildren();
+    main.replaceChildren(h("div", { class: "empty" }, "No finished runs yet. Run npm run eval, then npm run eval:view."));
+    return;
+  }
+  renderRail(run.id);
+  main.replaceChildren(
+    ...[r.task ? taskView(run, r.task, r.trial) : runView(run)].flat(Infinity).filter(Boolean),
+    h("footer", {}, `Built ${DATA.generatedAt ? fmtDate(new Date(DATA.generatedAt)) : ""} from evals/runs · rebuilt after each npm run eval, or with npm run eval:view`),
+  );
+  const view = `${run.id}|${r.task || ""}`;
+  if (view !== lastView) {
+    lastView = view;
+    if (r.trial != null) document.getElementById(`trial-${r.trial}`)?.scrollIntoView();
+    else window.scrollTo(0, 0);
+  }
+  document.title = r.task ? `${r.task} · Evals` : `Evals · ${fmtDate(runDate(run.id))}`;
+}
+window.addEventListener("hashchange", render);
+render();
+</script>
+</body>
+</html>

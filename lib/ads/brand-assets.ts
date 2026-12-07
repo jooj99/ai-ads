@@ -36,16 +36,8 @@ export type Swatch = BrandImage & { hex: string; role: string; use: string };
 export async function logoImage(campaignId: string, logo?: string): Promise<BrandImage | null> {
   if (!logo) return null;
   try {
-    const bytes = await logoBytes(logo);
-    if (!bytes) return null;
-    const source = rasterSource(bytes);
-    if (!source) return null;
-    // SVGs render at high density so small viewBoxes come out crisp.
-    const sized = await sharp(source, { density: 300 })
-      .resize(LOGO_MAX, LOGO_MAX, { fit: "inside", withoutEnlargement: !isSvg(source) })
-      .png()
-      .toBuffer();
-    const png = await onSolidBackground(sized);
+    const png = await logoPng(logo);
+    if (!png) return null;
     const path = `${campaignId}/logo-${createHash("sha256").update(png).digest("hex").slice(0, 12)}.png`;
     const bucket = supabase().storage.from(AD_BUCKET);
     const upload = await bucket.upload(path, png, { contentType: "image/png", upsert: true });
@@ -57,6 +49,25 @@ export async function logoImage(campaignId: string, logo?: string): Promise<Bran
     console.error("[ads] preparing the logo failed", error);
     return null;
   }
+}
+
+/**
+ * The logo exactly as the image model gets it: a PNG at most LOGO_MAX on a
+ * side, an SVG rendered, a transparent one on a solid background. Null if
+ * there's no readable logo. Throws on a failed fetch (logoImage catches it).
+ * The evals use it to draft ads without Storage (evals/subjects/ads.ts).
+ */
+export async function logoPng(logo: string): Promise<Buffer | null> {
+  const bytes = await logoBytes(logo);
+  if (!bytes) return null;
+  const source = rasterSource(bytes);
+  if (!source) return null;
+  // SVGs render at high density so small viewBoxes come out crisp.
+  const sized = await sharp(source, { density: 300 })
+    .resize(LOGO_MAX, LOGO_MAX, { fit: "inside", withoutEnlargement: !isSvg(source) })
+    .png()
+    .toBuffer();
+  return onSolidBackground(sized);
 }
 
 /**

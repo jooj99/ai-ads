@@ -43,3 +43,6 @@ next-env.d.ts
 # supabase cli
 supabase/.temp
 /.swc
+
+# eval runs (results, transcripts); baselines and recordings are committed
+/evals/runs/
