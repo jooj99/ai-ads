@@ -1,0 +1,90 @@
+# Offline evals: replays recorded websites (evals/recordings), runs the model
+# calls under test live through the AI Gateway, grades each trial, and posts
+# the report on the PR. Fails when a regression task drops below its minimum
+# pass rate; capability tasks are reported only. See docs/proj-log.md (Evals).
+name: Evals
+
+on:
+  pull_request:
+    paths:
+      - "lib/research/**"
+      - "lib/agent/**"
+      - "lib/ads/**"
+      - "lib/ai-*.ts"
+      - "evals/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/evals.yml"
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "Only tasks whose id starts with this (e.g. research/links)"
+        required: false
+        default: ""
+      trials:
+        description: "Trials per task, overriding each task's own count"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: evals-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  evals:
+    # Pull requests from forks don't get repository secrets, so they can't call the model.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+      EVAL_NET: replay
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Check the AI Gateway key
+        if: env.AI_GATEWAY_API_KEY == ''
+        run: |
+          echo "::error::Add an AI Gateway API key as the AI_GATEWAY_API_KEY repository secret (Settings → Secrets and variables → Actions)."
+          exit 1
+
+      - name: Run evals
+        env:
+          EVAL_TASK: ${{ inputs.task }}
+          EVAL_TRIALS: ${{ inputs.trials }}
+        run: |
+          args=(--ci)
+          if [ -n "$EVAL_TASK" ]; then args+=(--task "$EVAL_TASK"); fi
+          if [ -n "$EVAL_TRIALS" ]; then args+=(--trials "$EVAL_TRIALS"); fi
+          npm run eval -- "${args[@]}"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-runs
+          path: evals/runs/
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Comment on the PR
+        if: always() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          summary=$(ls -d evals/runs/*/ 2>/dev/null | sort | tail -1)summary.md
+          if [ ! -f "$summary" ]; then exit 0; fi
+          { cat "$summary"; echo; echo "[Full results and transcripts]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"; } > comment.md
+          gh pr comment "$PR" --body-file comment.md --edit-last --create-if-none || gh pr comment "$PR" --body-file comment.md
